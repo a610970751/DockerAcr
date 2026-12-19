@@ -1,0 +1,57 @@
+name: Sync Docker Image to Aliyun ACR
+
+on:
+  workflow_dispatch:
+    inputs:
+      image:
+        description: "完整镜像名（如 nginx:latest 或 ghcr.io/open-webui/open-webui:main）"
+        required: true
+        type: string
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 登录阿里云 ACR
+        env:
+          REGISTRY: ${{ secrets.ALIYUN_REGISTRY }}
+          USERNAME: ${{ secrets.ALIYUN_USERNAME }}
+          PASSWORD: ${{ secrets.ALIYUN_PASSWORD }}
+        run: |
+          echo "$PASSWORD" | docker login "$REGISTRY" -u "$USERNAME" --password-stdin
+
+      - name: 拉取并转存镜像
+        env:
+          SRC_IMAGE: ${{ inputs.image }}
+          REGISTRY: ${{ secrets.ALIYUN_REGISTRY }}
+          NAMESPACE: ${{ secrets.ALIYUN_NAMESPACE }}
+        run: |
+          # 提取镜像名与标签（默认 tag 为 latest）
+          if [[ "$SRC_IMAGE" == *":"* && "${SRC_IMAGE##*/}" == *":"* ]]; then
+            NAME_PART="${SRC_IMAGE%:*}"
+            TAG="${SRC_IMAGE##*:}"
+          else
+            NAME_PART="$SRC_IMAGE"
+            TAG="latest"
+          fi
+
+          # 去掉开头域名（如 ghcr.io/、quay.io/），再将斜杠替换为横线以适配 ACR 单层仓库名
+          if [[ "$NAME_PART" == *"."*"/"* ]]; then
+            REPO_PATH="${NAME_PART#*/}"
+          else
+            REPO_PATH="$NAME_PART"
+          fi
+          SAFE_REPO=$(echo "$REPO_PATH" | tr '/' '-')
+          DEST_IMAGE="${REGISTRY}/${NAMESPACE}/${SAFE_REPO}:${TAG}"
+
+          echo "源镜像: $SRC_IMAGE"
+          echo "目标镜像: $DEST_IMAGE"
+
+          docker pull "$SRC_IMAGE"
+          docker tag "$SRC_IMAGE" "$DEST_IMAGE"
+          docker push "$DEST_IMAGE"
+
+          echo "### 同步完成" >> "$GITHUB_STEP_SUMMARY"
+          echo '```bash' >> "$GITHUB_STEP_SUMMARY"
+          echo "docker pull $DEST_IMAGE" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
